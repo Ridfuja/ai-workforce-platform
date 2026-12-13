@@ -6,8 +6,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.build_generation import BuildGenerationError, safe_project_path, starter_files
 from app.dependencies import current_user, require_csrf, require_permission
 from app.models import AuditEvent, Membership, Project, ProjectBrief, ProjectBuild, ProjectFile, User
+from app.skill_storage import SkillPackageStorage
 
 
 class BuildRead(BaseModel):
@@ -103,3 +105,64 @@ async def list_builds(
         files = list(await session.scalars(select(ProjectFile).where(ProjectFile.build_id == build.id).order_by(ProjectFile.path)))
         response.append(BuildWithFiles.model_validate({**build.__dict__, "files": files}))
     return response
+
+
+@router.post("/{project_id}/builds/{build_id}/scaffold", response_model=BuildWithFiles)
+async def generate_starter_scaffold(
+    project_id: UUID,
+    build_id: UUID,
+    organisation_id: UUID,
+    user: User = Depends(current_user),
+    membership: Membership = Depends(require_permission("projects.update")),
+    _: None = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> BuildWithFiles:
+    del membership
+    build = await session.scalar(
+        select(ProjectBuild).where(
+            ProjectBuild.id == build_id,
+            ProjectBuild.project_id == project_id,
+            ProjectBuild.organisation_id == organisation_id,
+        ).with_for_update()
+    )
+    if not build:
+        raise HTTPException(status_code=404, detail="Build not found")
+    if build.status != "queued":
+        raise HTTPException(status_code=409, detail="Build is not queued")
+    brief = await session.get(ProjectBrief, build.brief_id)
+    if not brief:
+        raise HTTPException(status_code=409, detail="Build brief is unavailable")
+    build.status = "generating"
+    await session.commit()
+    try:
+        storage = SkillPackageStorage()
+        files = starter_files(brief)
+        for generated in files:
+            path = safe_project_path(generated.path)
+            storage_key = f"projects/{organisation_id}/{project_id}/{build.id}/{path}"
+            storage.put(storage_key, generated.content, generated.content_type)
+            session.add(ProjectFile(
+                organisation_id=organisation_id,
+                build_id=build.id,
+                path=path,
+                storage_key=storage_key,
+                content_type=generated.content_type,
+                size_bytes=len(generated.content),
+                sha256=generated.sha256,
+            ))
+        build.status = "ready"
+        session.add(AuditEvent(
+            organisation_id=organisation_id,
+            actor_user_id=user.id,
+            event_type="project.build.scaffold_ready",
+            resource_type="project_build",
+            resource_id=str(build.id),
+        ))
+        await session.commit()
+    except Exception as error:
+        build.status = "failed"
+        build.error_message = type(error).__name__
+        await session.commit()
+        raise HTTPException(status_code=503, detail="Build generation failed") from error
+    files = list(await session.scalars(select(ProjectFile).where(ProjectFile.build_id == build.id).order_by(ProjectFile.path)))
+    return BuildWithFiles.model_validate({**build.__dict__, "files": files})
