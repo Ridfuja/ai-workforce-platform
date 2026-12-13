@@ -85,6 +85,50 @@ async def queue_build(
     return build
 
 
+@router.post("/{project_id}/builds/{build_id}/regenerate", response_model=BuildRead, status_code=status.HTTP_202_ACCEPTED)
+async def regenerate_build(
+    project_id: UUID,
+    build_id: UUID,
+    organisation_id: UUID,
+    user: User = Depends(current_user),
+    membership: Membership = Depends(require_permission("projects.update")),
+    _: None = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> ProjectBuild:
+    del membership
+    existing = await session.scalar(
+        select(ProjectBuild).where(
+            ProjectBuild.id == build_id,
+            ProjectBuild.project_id == project_id,
+            ProjectBuild.organisation_id == organisation_id,
+        ).with_for_update()
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Build not found")
+    if existing.status not in {"ready", "failed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Only a completed build can be regenerated")
+    latest_revision = await session.scalar(select(func.max(ProjectBuild.revision)).where(ProjectBuild.project_id == project_id))
+    build = ProjectBuild(
+        organisation_id=organisation_id,
+        project_id=project_id,
+        brief_id=existing.brief_id,
+        created_by_user_id=user.id,
+        revision=(latest_revision or 0) + 1,
+        status="queued",
+    )
+    session.add(build)
+    session.add(AuditEvent(
+        organisation_id=organisation_id,
+        actor_user_id=user.id,
+        event_type="project.build.regenerated",
+        resource_type="project_build",
+        resource_id=str(build.id),
+    ))
+    await session.commit()
+    await session.refresh(build)
+    return build
+
+
 @router.get("/{project_id}/builds", response_model=list[BuildWithFiles])
 async def list_builds(
     project_id: UUID,
@@ -174,6 +218,7 @@ async def download_project_file(
     build_id: UUID,
     file_id: UUID,
     organisation_id: UUID,
+    preview: bool = False,
     membership: Membership = Depends(require_permission("projects.read")),
     session: AsyncSession = Depends(get_session),
 ) -> StreamingResponse:
@@ -200,8 +245,9 @@ async def download_project_file(
     ))
     await session.commit()
     filename = project_file.path.rsplit("/", 1)[-1].replace('"', "").replace("\r", "").replace("\n", "")
+    disposition = "inline" if preview else "attachment"
     return StreamingResponse(
         SkillPackageStorage().stream(project_file.storage_key),
         media_type=project_file.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
     )
