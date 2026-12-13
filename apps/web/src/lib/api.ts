@@ -6,6 +6,7 @@ type Dashboard = { projects: number; tasks: number };
 type Workspace = { id: string; key: string; name: string; description: string };
 type Project = { id: string; organisation_id: string; owner_user_id: string; workspace_id: string; name: string; description: string; status: string };
 type Task = { id: string; organisation_id: string; project_id: string; creator_user_id: string; title: string; description: string; status: string; priority: string };
+type Brief = { id: string; project_id: string; revision: number; status: string; goal: string; app_type: string; target_users: string; requested_features: string[]; design_preferences: string; constraints: string };
 
 async function api<T>(path: string): Promise<T> {
   const cookieHeader = (await cookies()).toString();
@@ -23,4 +24,4 @@ export function getWorkspaces(organisationId: string) { return api<Workspace[]>(
 export function getProjects(organisationId: string) { return api<Project[]>(`/api/v1/projects?organisation_id=${organisationId}`); }
 export function getTasks(organisationId: string) { return api<Task[]>(`/api/v1/tasks?organisation_id=${organisationId}`); }
 
-export type { Dashboard, Project, Task, Workspace };
+export type { Brief, Dashboard, Project, Task, Workspace };

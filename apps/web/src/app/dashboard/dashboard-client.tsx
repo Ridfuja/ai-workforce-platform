@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Dashboard, Project, Task, Workspace } from "../../lib/api";
+import type { Brief, Dashboard, Project, Task, Workspace } from "../../lib/api";
 
 type Props = {
   organisationId: string;
@@ -38,6 +38,12 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? "");
   const [taskTitle, setTaskTitle] = useState("");
   const [taskProjectId, setTaskProjectId] = useState(initialProjects[0]?.id ?? "");
+  const [briefProjectId, setBriefProjectId] = useState(initialProjects[0]?.id ?? "");
+  const [briefGoal, setBriefGoal] = useState("");
+  const [briefType, setBriefType] = useState("web application");
+  const [briefUsers, setBriefUsers] = useState("");
+  const [briefFeatures, setBriefFeatures] = useState("");
+  const [briefDesign, setBriefDesign] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -45,8 +51,21 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
     event.preventDefault(); setError(""); setBusy(true);
     try {
       const project = await mutation<Project>(`/api/v1/projects?organisation_id=${organisationId}`, { name: projectName, description: projectDescription, workspace_id: workspaceId });
-      setProjects((current) => [...current, project]); setTaskProjectId(taskProjectId || project.id); setProjectName(""); setProjectDescription("");
+      setProjects((current) => [...current, project]); setTaskProjectId(taskProjectId || project.id); setBriefProjectId(briefProjectId || project.id); setProjectName(""); setProjectDescription("");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to create project"); }
+    finally { setBusy(false); }
+  }
+
+  async function submitBrief(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setBusy(true);
+    try {
+      await mutation<Brief>(`/api/v1/projects/${briefProjectId}/briefs?organisation_id=${organisationId}`, {
+        goal: briefGoal, app_type: briefType, target_users: briefUsers,
+        requested_features: briefFeatures.split("\n").map((item) => item.trim()).filter(Boolean),
+        design_preferences: briefDesign,
+      });
+      setBriefGoal(""); setBriefUsers(""); setBriefFeatures(""); setBriefDesign("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to submit brief"); }
     finally { setBusy(false); }
   }
 
@@ -83,6 +102,7 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
       <section className="workflow-grid" aria-label="Projects and tasks">
         <form className="panel-form" onSubmit={createProject}><h2>Create a project</h2><label>Name<input required value={projectName} onChange={(event) => setProjectName(event.target.value)} /></label><label>Description<textarea value={projectDescription} onChange={(event) => setProjectDescription(event.target.value)} /></label><label>Workspace<select required value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>{workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select></label><button disabled={busy || !workspaceId} type="submit">Create project</button></form>
         <form className="panel-form" onSubmit={createTask}><h2>Create a task</h2><label>Title<input required value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} /></label><label>Project<select required value={taskProjectId} onChange={(event) => setTaskProjectId(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><button disabled={busy || !taskProjectId} type="submit">Create task</button></form>
+        <form className="panel-form" onSubmit={submitBrief}><h2>Start a website or app brief</h2><label>Project<select required value={briefProjectId} onChange={(event) => setBriefProjectId(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label>Outcome goal<textarea required minLength={10} value={briefGoal} onChange={(event) => setBriefGoal(event.target.value)} placeholder="What should this product help people accomplish?" /></label><label>App type<input required value={briefType} onChange={(event) => setBriefType(event.target.value)} /></label><label>Target users<input value={briefUsers} onChange={(event) => setBriefUsers(event.target.value)} /></label><label>Requested features<textarea value={briefFeatures} onChange={(event) => setBriefFeatures(event.target.value)} placeholder="One feature per line" /></label><label>Design preferences<textarea value={briefDesign} onChange={(event) => setBriefDesign(event.target.value)} /></label><button disabled={busy || !briefProjectId} type="submit">Submit brief</button></form>
       </section>
       <section className="record-grid"><div><h2>Projects</h2>{projects.length ? projects.map((project) => <article className="record" key={project.id}><strong>{project.name}</strong><span>{project.status}</span><p>{project.description || "No description"}</p></article>) : <p className="muted">No projects yet.</p>}</div><div><h2>Tasks</h2>{tasks.length ? tasks.map((task) => <article className="record" key={task.id}><strong>{task.title}</strong><span>{task.status}</span></article>) : <p className="muted">No tasks yet.</p>}</div></section>
     </main>
