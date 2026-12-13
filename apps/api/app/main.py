@@ -18,6 +18,8 @@ from app.schemas import (
 )
 from app.security import create_access_token, hash_password, hash_refresh_token, new_refresh_token, verify_password
 from app.ai.routes import router as plan_router
+from app.ai.gateway import ModelGateway
+from app.ai.openai_provider import OpenAIProvider
 from app.ai.approval_routes import router as approval_router
 from app.skill_routes import router as skill_router
 from app.brief_routes import router as brief_router
@@ -33,6 +35,14 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+app.state.model_gateway = ModelGateway({
+    "openai": OpenAIProvider(
+        settings.openai_api_key,
+        settings.openai_base_url,
+        settings.openai_timeout_seconds,
+        settings.openai_max_retries,
+    )
+}) if settings.openai_api_key else ModelGateway({})
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.web_origin],

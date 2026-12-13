@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -7,10 +8,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.build_generation import BuildGenerationError, safe_project_path, starter_files
+from app.build_queue import BuildDispatcher
 from app.dependencies import current_user, require_csrf, require_permission
 from app.models import AuditEvent, Membership, Project, ProjectBrief, ProjectBuild, ProjectFile, User
-from app.skill_storage import SkillPackageStorage
+from app.core.config import get_settings
 
 
 class BuildRead(BaseModel):
@@ -37,11 +38,30 @@ class ProjectFileRead(BaseModel):
     sha256: str
 
 
+class BuildEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    event_type: str
+    resource_type: str
+    resource_id: str
+    created_at: datetime
+
+
 class BuildWithFiles(BuildRead):
     files: list[ProjectFileRead]
+    events: list[BuildEventRead]
 
 
 router = APIRouter(prefix="/api/v1/projects", tags=["project-builds"])
+
+
+async def _build_events(session: AsyncSession, build_id: UUID) -> list[AuditEvent]:
+    return list(await session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.resource_type == "project_build", AuditEvent.resource_id == str(build_id))
+        .order_by(AuditEvent.created_at)
+    ))
 
 
 @router.post("/{project_id}/builds", response_model=BuildRead, status_code=status.HTTP_202_ACCEPTED)
@@ -147,11 +167,12 @@ async def list_builds(
     response: list[BuildWithFiles] = []
     for build in builds:
         files = list(await session.scalars(select(ProjectFile).where(ProjectFile.build_id == build.id).order_by(ProjectFile.path)))
-        response.append(BuildWithFiles.model_validate({**build.__dict__, "files": files}))
+        events = await _build_events(session, build.id)
+        response.append(BuildWithFiles.model_validate({**build.__dict__, "files": files, "events": events}))
     return response
 
 
-@router.post("/{project_id}/builds/{build_id}/scaffold", response_model=BuildWithFiles)
+@router.post("/{project_id}/builds/{build_id}/scaffold", response_model=BuildRead, status_code=status.HTTP_202_ACCEPTED)
 async def generate_starter_scaffold(
     project_id: UUID,
     build_id: UUID,
@@ -160,7 +181,7 @@ async def generate_starter_scaffold(
     membership: Membership = Depends(require_permission("projects.update")),
     _: None = Depends(require_csrf),
     session: AsyncSession = Depends(get_session),
-) -> BuildWithFiles:
+) -> ProjectBuild:
     del membership
     build = await session.scalar(
         select(ProjectBuild).where(
@@ -176,40 +197,52 @@ async def generate_starter_scaffold(
     brief = await session.get(ProjectBrief, build.brief_id)
     if not brief:
         raise HTTPException(status_code=409, detail="Build brief is unavailable")
-    build.status = "generating"
+    session.add(AuditEvent(
+        organisation_id=organisation_id,
+        actor_user_id=user.id,
+        event_type="project.build.generation_requested",
+        resource_type="project_build",
+        resource_id=str(build.id),
+    ))
     await session.commit()
+    dispatcher = BuildDispatcher(get_settings().redis_url)
     try:
-        storage = SkillPackageStorage()
-        files = starter_files(brief)
-        for generated in files:
-            path = safe_project_path(generated.path)
-            storage_key = f"projects/{organisation_id}/{project_id}/{build.id}/{path}"
-            storage.put(storage_key, generated.content, generated.content_type)
-            session.add(ProjectFile(
-                organisation_id=organisation_id,
-                build_id=build.id,
-                path=path,
-                storage_key=storage_key,
-                content_type=generated.content_type,
-                size_bytes=len(generated.content),
-                sha256=generated.sha256,
-            ))
-        build.status = "ready"
+        await dispatcher.enqueue(build.id)
+    except Exception:
+        build.status = "failed"
+        build.error_message = "Build dispatch failed"
         session.add(AuditEvent(
             organisation_id=organisation_id,
             actor_user_id=user.id,
-            event_type="project.build.scaffold_ready",
+            event_type="project.build.dispatch_failed",
             resource_type="project_build",
             resource_id=str(build.id),
         ))
         await session.commit()
-    except Exception as error:
-        build.status = "failed"
-        build.error_message = type(error).__name__
-        await session.commit()
-        raise HTTPException(status_code=503, detail="Build generation failed") from error
-    files = list(await session.scalars(select(ProjectFile).where(ProjectFile.build_id == build.id).order_by(ProjectFile.path)))
-    return BuildWithFiles.model_validate({**build.__dict__, "files": files})
+        raise HTTPException(status_code=503, detail="Build dispatch failed")
+    finally:
+        await dispatcher.close()
+    await session.refresh(build)
+    return build
+
+
+@router.get("/{project_id}/builds/{build_id}/events", response_model=list[BuildEventRead])
+async def list_build_events(
+    project_id: UUID,
+    build_id: UUID,
+    organisation_id: UUID,
+    membership: Membership = Depends(require_permission("projects.read")),
+    session: AsyncSession = Depends(get_session),
+) -> list[AuditEvent]:
+    del membership
+    build = await session.scalar(select(ProjectBuild.id).where(
+        ProjectBuild.id == build_id,
+        ProjectBuild.project_id == project_id,
+        ProjectBuild.organisation_id == organisation_id,
+    ))
+    if not build:
+        raise HTTPException(status_code=404, detail="Build not found")
+    return await _build_events(session, build_id)
 
 
 @router.get("/{project_id}/builds/{build_id}/files/{file_id}/download")
