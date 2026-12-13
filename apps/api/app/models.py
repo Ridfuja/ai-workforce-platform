@@ -1,8 +1,8 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, func
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -105,6 +105,160 @@ class Task(TimestampMixin, Base):
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(32), default="todo", index=True)
     priority: Mapped[str] = mapped_column(String(32), default="normal")
+
+
+class Plan(TimestampMixin, Base):
+    __tablename__ = "plans"
+    __table_args__ = (
+        UniqueConstraint("task_id", "revision", name="uq_plans_task_revision"),
+        CheckConstraint("revision > 0", name="ck_plans_revision_positive"),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id"), index=True)
+    task_id: Mapped[UUID] = mapped_column(ForeignKey("tasks.id"), index=True)
+    created_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(32), default="proposed", index=True)
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    request_snapshot: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+
+
+class PlanStep(TimestampMixin, Base):
+    __tablename__ = "plan_steps"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "sequence", name="uq_plan_steps_plan_sequence"),
+        UniqueConstraint("plan_id", "step_key", name="uq_plan_steps_plan_key"),
+        CheckConstraint("sequence >= 0", name="ck_plan_steps_sequence_nonnegative"),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id"), index=True)
+    plan_id: Mapped[UUID] = mapped_column(ForeignKey("plans.id", ondelete="CASCADE"), index=True)
+    sequence: Mapped[int] = mapped_column(Integer)
+    step_key: Mapped[str] = mapped_column(String(120))
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    agent_key: Mapped[str] = mapped_column(String(120))
+    tool_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    input_payload: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+    output_schema: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(32), default="proposed", index=True)
+
+
+class Approval(TimestampMixin, Base):
+    __tablename__ = "approvals"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id"), index=True)
+    task_id: Mapped[UUID] = mapped_column(ForeignKey("tasks.id"), index=True)
+    plan_step_id: Mapped[UUID] = mapped_column(ForeignKey("plan_steps.id"), index=True)
+    requested_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    required_role_key: Mapped[str] = mapped_column(String(80))
+    action_key: Mapped[str] = mapped_column(String(160))
+    payload_digest: Mapped[str] = mapped_column(String(128))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    affected_resources: Mapped[list[object]] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(String(32), default="requested", index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ApprovalEvent(Base):
+    __tablename__ = "approval_events"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id"), index=True)
+    approval_id: Mapped[UUID] = mapped_column(ForeignKey("approvals.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(80))
+    from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(32))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Agent(Base):
+    __tablename__ = "agents"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    key: Mapped[str] = mapped_column(String(120), unique=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class Tool(Base):
+    __tablename__ = "tools"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    key: Mapped[str] = mapped_column(String(160), unique=True)
+    name: Mapped[str] = mapped_column(String(160))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    input_schema: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=60)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class ToolPermission(Base):
+    __tablename__ = "tool_permissions"
+    __table_args__ = (UniqueConstraint("organisation_id", "tool_id", "action_key"),)
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id"), index=True)
+    tool_id: Mapped[UUID] = mapped_column(ForeignKey("tools.id", ondelete="CASCADE"), index=True)
+    action_key: Mapped[str] = mapped_column(String(160))
+    allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    scope: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+
+
+class Skill(Base):
+    __tablename__ = "skills"
+    __table_args__ = (
+        UniqueConstraint("organisation_id", "key", "version", name="uq_skills_scope_key_version"),
+        CheckConstraint(
+            "status IN ('draft', 'validating', 'testing', 'approved', 'published', 'active', 'deactivated', 'archived')",
+            name="ck_skills_status",
+        ),
+        CheckConstraint("visibility IN ('global', 'organisation')", name="ck_skills_visibility"),
+        CheckConstraint("version > 0", name="ck_skills_version_positive"),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("organisations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    key: Mapped[str] = mapped_column(String(160))
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    visibility: Mapped[str] = mapped_column(String(32), default="organisation", index=True)
+    manifest: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+    instructions: Mapped[str] = mapped_column(Text)
+    package_digest: Mapped[str] = mapped_column(String(128))
+    storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+
+class ExecutionRun(TimestampMixin, Base):
+    __tablename__ = "execution_runs"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id"), index=True)
+    task_id: Mapped[UUID] = mapped_column(ForeignKey("tasks.id"), index=True)
+    plan_id: Mapped[UUID] = mapped_column(ForeignKey("plans.id"), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=0)
+    worker_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ExecutionEvent(Base):
+    __tablename__ = "execution_events"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id"), index=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("execution_runs.id", ondelete="CASCADE"), index=True)
+    event_type: Mapped[str] = mapped_column(String(100), index=True)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class AuthSession(Base):
