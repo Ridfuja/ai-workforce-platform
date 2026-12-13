@@ -107,6 +107,28 @@ class Task(TimestampMixin, Base):
     priority: Mapped[str] = mapped_column(String(32), default="normal")
 
 
+class ProjectBrief(TimestampMixin, Base):
+    __tablename__ = "project_briefs"
+    __table_args__ = (
+        UniqueConstraint("project_id", "revision", name="uq_project_briefs_project_revision"),
+        CheckConstraint("revision > 0", name="ck_project_briefs_revision_positive"),
+        CheckConstraint("status IN ('draft', 'submitted', 'planning', 'completed')", name="ck_project_briefs_status"),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    created_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    goal: Mapped[str] = mapped_column(Text)
+    app_type: Mapped[str] = mapped_column(String(80))
+    target_users: Mapped[str] = mapped_column(Text, default="")
+    requested_features: Mapped[list[object]] = mapped_column(JSONB, default=list)
+    design_preferences: Mapped[str] = mapped_column(Text, default="")
+    constraints: Mapped[str] = mapped_column(Text, default="")
+
+
 class Plan(TimestampMixin, Base):
     __tablename__ = "plans"
     __table_args__ = (
