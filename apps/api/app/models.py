@@ -129,6 +129,38 @@ class ProjectBrief(TimestampMixin, Base):
     constraints: Mapped[str] = mapped_column(Text, default="")
 
 
+class ProjectBuild(TimestampMixin, Base):
+    __tablename__ = "project_builds"
+    __table_args__ = (
+        UniqueConstraint("project_id", "revision", name="uq_project_builds_project_revision"),
+        CheckConstraint("revision > 0", name="ck_project_builds_revision_positive"),
+        CheckConstraint("status IN ('queued', 'generating', 'ready', 'failed', 'cancelled')", name="ck_project_builds_status"),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brief_id: Mapped[UUID] = mapped_column(ForeignKey("project_briefs.id"), index=True)
+    created_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    provider_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    model_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ProjectFile(Base):
+    __tablename__ = "project_files"
+    __table_args__ = (UniqueConstraint("build_id", "path", name="uq_project_files_build_path"),)
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    build_id: Mapped[UUID] = mapped_column(ForeignKey("project_builds.id", ondelete="CASCADE"), index=True)
+    path: Mapped[str] = mapped_column(String(512))
+    storage_key: Mapped[str] = mapped_column(String(512))
+    content_type: Mapped[str] = mapped_column(String(160), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str] = mapped_column(String(64))
+
+
 class Plan(TimestampMixin, Base):
     __tablename__ = "plans"
     __table_args__ = (

@@ -15,7 +15,7 @@ async def test_required_tables_and_indexes_exist() -> None:
     engine = create_async_engine(DATABASE_URL)
     async with engine.connect() as connection:
         version = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-        assert version == "0014_project_briefs"
+        assert version == "0015_project_builds"
 
         tables = await connection.run_sync(lambda sync: set(inspect(sync).get_table_names()))
         assert {
@@ -34,6 +34,8 @@ async def test_required_tables_and_indexes_exist() -> None:
             "skill_assignments",
             "skill_test_runs",
             "project_briefs",
+            "project_builds",
+            "project_files",
         } <= tables
 
         indexes = await connection.run_sync(

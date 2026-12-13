@@ -22,8 +22,8 @@ class SkillPackageStorage:
         if not self._client.bucket_exists(self._bucket):
             self._client.make_bucket(self._bucket)
 
-    def put(self, key: str, content: bytes) -> None:
+    def put(self, key: str, content: bytes, content_type: str = "application/octet-stream") -> None:
         from io import BytesIO
 
         self.ensure_bucket()
-        self._client.put_object(self._bucket, key, BytesIO(content), len(content), content_type="application/zip")
+        self._client.put_object(self._bucket, key, BytesIO(content), len(content), content_type=content_type)
