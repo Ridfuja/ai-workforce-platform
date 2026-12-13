@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     web_origin: str = "http://localhost:3000"
     cookie_secure: bool = False
     cookie_samesite: str = "lax"
+    minio_endpoint: str = "minio:9000"
+    minio_access_key: str = "minioadmin"
+    minio_secret_key: str = "minioadmin123"
+    minio_bucket: str = "skill-packages"
+    minio_secure: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False, extra="ignore")
 
