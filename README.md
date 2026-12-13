@@ -67,9 +67,20 @@ intentional, documented artifact.
 
 ## Local development
 
-Phase 1 will add Docker Compose, environment examples, migrations, and
-application scaffolding. Until then, there is no supported application startup
-command. Never use production credentials for local development.
+Phase 1 now includes the initial Docker Compose environment, FastAPI/Next.js
+scaffolding, database models, Alembic migrations, authentication endpoints,
+organization-scoped project/task endpoints, and the workspace registry.
+
+Copy `.env.example` to `.env`, then start the development environment with:
+
+```text
+docker compose up --build
+```
+
+The web application is available at `http://localhost:3000`, the API at
+`http://localhost:8000`, API documentation at `http://localhost:8000/docs`,
+and MinIO at `http://localhost:9001`. The first startup runs the migration job
+before the API. Never use production credentials for local development.
 
 ## Project rules
 
