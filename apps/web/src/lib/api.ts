@@ -9,7 +9,8 @@ type Task = { id: string; organisation_id: string; project_id: string; creator_u
 type Brief = { id: string; project_id: string; revision: number; status: string; goal: string; app_type: string; target_users: string; requested_features: string[]; design_preferences: string; constraints: string };
 type Build = { id: string; project_id: string; brief_id: string; revision: number; status: string; error_message: string | null };
 type ProjectFile = { id: string; path: string; content_type: string; size_bytes: number; sha256: string };
-type BuildWithFiles = Build & { files: ProjectFile[] };
+type BuildEvent = { id: string; event_type: string; resource_type: string; resource_id: string; created_at: string };
+type BuildWithFiles = Build & { files: ProjectFile[]; events: BuildEvent[] };
 
 async function api<T>(path: string): Promise<T> {
   const cookieHeader = (await cookies()).toString();
@@ -27,4 +28,4 @@ export function getWorkspaces(organisationId: string) { return api<Workspace[]>(
 export function getProjects(organisationId: string) { return api<Project[]>(`/api/v1/projects?organisation_id=${organisationId}`); }
 export function getTasks(organisationId: string) { return api<Task[]>(`/api/v1/tasks?organisation_id=${organisationId}`); }
 
-export type { Brief, Build, BuildWithFiles, Dashboard, Project, ProjectFile, Task, Workspace };
+export type { Brief, Build, BuildEvent, BuildWithFiles, Dashboard, Project, ProjectFile, Task, Workspace };

@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     minio_secret_key: str = "minioadmin123"
     minio_bucket: str = "skill-packages"
     minio_secure: bool = False
+    openai_api_key: str | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_timeout_seconds: float = 60.0
+    openai_max_retries: int = 2
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False, extra="ignore")
 
