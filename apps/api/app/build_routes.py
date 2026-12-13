@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +32,6 @@ class ProjectFileRead(BaseModel):
 
     id: UUID
     path: str
-    storage_key: str
     content_type: str
     size_bytes: int
     sha256: str
@@ -166,3 +166,42 @@ async def generate_starter_scaffold(
         raise HTTPException(status_code=503, detail="Build generation failed") from error
     files = list(await session.scalars(select(ProjectFile).where(ProjectFile.build_id == build.id).order_by(ProjectFile.path)))
     return BuildWithFiles.model_validate({**build.__dict__, "files": files})
+
+
+@router.get("/{project_id}/builds/{build_id}/files/{file_id}/download")
+async def download_project_file(
+    project_id: UUID,
+    build_id: UUID,
+    file_id: UUID,
+    organisation_id: UUID,
+    membership: Membership = Depends(require_permission("projects.read")),
+    session: AsyncSession = Depends(get_session),
+) -> StreamingResponse:
+    del membership
+    project_file = await session.scalar(
+        select(ProjectFile)
+        .join(ProjectBuild, ProjectBuild.id == ProjectFile.build_id)
+        .where(
+            ProjectFile.id == file_id,
+            ProjectFile.build_id == build_id,
+            ProjectBuild.project_id == project_id,
+            ProjectFile.organisation_id == organisation_id,
+            ProjectBuild.organisation_id == organisation_id,
+        )
+    )
+    if not project_file:
+        raise HTTPException(status_code=404, detail="Project file not found")
+    session.add(AuditEvent(
+        organisation_id=organisation_id,
+        actor_user_id=session.info.get("user_id"),
+        event_type="project.file.downloaded",
+        resource_type="project_file",
+        resource_id=str(project_file.id),
+    ))
+    await session.commit()
+    filename = project_file.path.rsplit("/", 1)[-1].replace('"', "").replace("\r", "").replace("\n", "")
+    return StreamingResponse(
+        SkillPackageStorage().stream(project_file.storage_key),
+        media_type=project_file.content_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
