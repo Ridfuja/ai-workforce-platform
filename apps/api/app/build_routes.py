@@ -1,0 +1,105 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_session
+from app.dependencies import current_user, require_csrf, require_permission
+from app.models import AuditEvent, Membership, Project, ProjectBrief, ProjectBuild, ProjectFile, User
+
+
+class BuildRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    organisation_id: UUID
+    project_id: UUID
+    brief_id: UUID
+    revision: int
+    status: str
+    provider_key: str | None
+    model_key: str | None
+    error_message: str | None
+
+
+class ProjectFileRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    path: str
+    storage_key: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+
+
+class BuildWithFiles(BuildRead):
+    files: list[ProjectFileRead]
+
+
+router = APIRouter(prefix="/api/v1/projects", tags=["project-builds"])
+
+
+@router.post("/{project_id}/builds", response_model=BuildRead, status_code=status.HTTP_202_ACCEPTED)
+async def queue_build(
+    project_id: UUID,
+    organisation_id: UUID,
+    user: User = Depends(current_user),
+    membership: Membership = Depends(require_permission("projects.update")),
+    _: None = Depends(require_csrf),
+    session: AsyncSession = Depends(get_session),
+) -> ProjectBuild:
+    del membership
+    project = await session.scalar(select(Project).where(Project.id == project_id, Project.organisation_id == organisation_id))
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    brief = await session.scalar(
+        select(ProjectBrief).where(ProjectBrief.project_id == project_id, ProjectBrief.organisation_id == organisation_id)
+        .order_by(ProjectBrief.revision.desc())
+    )
+    if not brief:
+        raise HTTPException(status_code=409, detail="Submit a project brief before requesting a build")
+    latest_revision = await session.scalar(select(func.max(ProjectBuild.revision)).where(ProjectBuild.project_id == project_id))
+    build = ProjectBuild(
+        organisation_id=organisation_id,
+        project_id=project_id,
+        brief_id=brief.id,
+        created_by_user_id=user.id,
+        revision=(latest_revision or 0) + 1,
+        status="queued",
+    )
+    session.add(build)
+    session.add(AuditEvent(
+        organisation_id=organisation_id,
+        actor_user_id=user.id,
+        event_type="project.build.queued",
+        resource_type="project_build",
+        resource_id=str(build.id),
+    ))
+    await session.commit()
+    await session.refresh(build)
+    return build
+
+
+@router.get("/{project_id}/builds", response_model=list[BuildWithFiles])
+async def list_builds(
+    project_id: UUID,
+    organisation_id: UUID,
+    membership: Membership = Depends(require_permission("projects.read")),
+    session: AsyncSession = Depends(get_session),
+) -> list[BuildWithFiles]:
+    del membership
+    project = await session.scalar(select(Project.id).where(Project.id == project_id, Project.organisation_id == organisation_id))
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    builds = list(await session.scalars(
+        select(ProjectBuild).where(ProjectBuild.project_id == project_id, ProjectBuild.organisation_id == organisation_id)
+        .order_by(ProjectBuild.revision.desc())
+    ))
+    response: list[BuildWithFiles] = []
+    for build in builds:
+        files = list(await session.scalars(select(ProjectFile).where(ProjectFile.build_id == build.id).order_by(ProjectFile.path)))
+        response.append(BuildWithFiles.model_validate({**build.__dict__, "files": files}))
+    return response

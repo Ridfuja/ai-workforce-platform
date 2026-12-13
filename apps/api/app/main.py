@@ -21,6 +21,7 @@ from app.ai.routes import router as plan_router
 from app.ai.approval_routes import router as approval_router
 from app.skill_routes import router as skill_router
 from app.brief_routes import router as brief_router
+from app.build_routes import router as build_router
 
 settings = get_settings()
 
@@ -43,6 +44,7 @@ app.include_router(plan_router)
 app.include_router(approval_router)
 app.include_router(skill_router)
 app.include_router(brief_router)
+app.include_router(build_router)
 
 
 def _set_auth_cookies(response: Response, user_id: UUID, family_id: UUID, refresh_token: str, csrf_token: str) -> None:
