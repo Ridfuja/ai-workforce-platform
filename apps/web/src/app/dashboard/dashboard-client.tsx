@@ -90,6 +90,15 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
     finally { setBusy(false); }
   }
 
+  async function regenerateBuild(projectId: string, buildId: string) {
+    setError(""); setBusy(true);
+    try {
+      await mutation<Build>(`/api/v1/projects/${projectId}/builds/${buildId}/regenerate?organisation_id=${organisationId}`);
+      await loadBuilds(projectId);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to regenerate build"); }
+    finally { setBusy(false); }
+  }
+
   async function loadBuilds(projectId: string) {
     const response = await fetch(`${apiBaseUrl}/api/v1/projects/${projectId}/builds?organisation_id=${organisationId}`, { credentials: "include" });
     if (!response.ok) throw new Error("Unable to load project builds");
@@ -97,8 +106,8 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
     setBuilds((current) => ({ ...current, [projectId]: data }));
   }
 
-  function downloadFile(projectId: string, buildId: string, fileId: string) {
-    window.open(`${apiBaseUrl}/api/v1/projects/${projectId}/builds/${buildId}/files/${fileId}/download?organisation_id=${organisationId}`, "_blank", "noopener,noreferrer");
+  function openFile(projectId: string, buildId: string, fileId: string, preview: boolean) {
+    window.open(`${apiBaseUrl}/api/v1/projects/${projectId}/builds/${buildId}/files/${fileId}/download?organisation_id=${organisationId}&preview=${preview}`, "_blank", "noopener,noreferrer");
   }
 
   async function createTask(event: FormEvent<HTMLFormElement>) {
@@ -136,7 +145,7 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
         <form className="panel-form" onSubmit={createTask}><h2>Create a task</h2><label>Title<input required value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} /></label><label>Project<select required value={taskProjectId} onChange={(event) => setTaskProjectId(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><button disabled={busy || !taskProjectId} type="submit">Create task</button></form>
         <form className="panel-form" onSubmit={submitBrief}><h2>Start a website or app brief</h2><label>Project<select required value={briefProjectId} onChange={(event) => setBriefProjectId(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label>Outcome goal<textarea required minLength={10} value={briefGoal} onChange={(event) => setBriefGoal(event.target.value)} placeholder="What should this product help people accomplish?" /></label><label>App type<input required value={briefType} onChange={(event) => setBriefType(event.target.value)} /></label><label>Target users<input value={briefUsers} onChange={(event) => setBriefUsers(event.target.value)} /></label><label>Requested features<textarea value={briefFeatures} onChange={(event) => setBriefFeatures(event.target.value)} placeholder="One feature per line" /></label><label>Design preferences<textarea value={briefDesign} onChange={(event) => setBriefDesign(event.target.value)} /></label><button disabled={busy || !briefProjectId} type="submit">Submit brief</button></form>
       </section>
-      <section className="record-grid"><div><h2>Projects</h2>{projects.length ? projects.map((project) => <article className="record" key={project.id}><strong>{project.name}</strong><span>{project.status}</span><p>{project.description || "No description"}</p><button disabled={busy} type="button" onClick={() => queueBuild(project.id)}>Queue build</button><button disabled={busy} type="button" onClick={() => generateStarter(project.id)}>Generate starter</button>{builds[project.id]?.map((build) => <div key={build.id}><small>Build {build.revision}: {build.status}</small>{build.files.map((file) => <button className="secondary" key={file.id} type="button" onClick={() => downloadFile(project.id, build.id, file.id)}>{file.path}</button>)}</div>)}</article>) : <p className="muted">No projects yet.</p>}</div><div><h2>Tasks</h2>{tasks.length ? tasks.map((task) => <article className="record" key={task.id}><strong>{task.title}</strong><span>{task.status}</span></article>) : <p className="muted">No tasks yet.</p>}</div></section>
+      <section className="record-grid"><div><h2>Projects</h2>{projects.length ? projects.map((project) => <article className="record" key={project.id}><strong>{project.name}</strong><span>{project.status}</span><p>{project.description || "No description"}</p><button disabled={busy} type="button" onClick={() => queueBuild(project.id)}>Queue build</button><button disabled={busy} type="button" onClick={() => generateStarter(project.id)}>Generate starter</button>{builds[project.id]?.map((build) => <div key={build.id}><small>Build {build.revision}: {build.status}</small>{(build.status === "ready" || build.status === "failed" || build.status === "cancelled") && <button className="secondary" disabled={busy} type="button" onClick={() => regenerateBuild(project.id, build.id)}>Regenerate</button>}{build.files.map((file) => <span key={file.id}><button className="secondary" type="button" onClick={() => openFile(project.id, build.id, file.id, true)}>Preview {file.path}</button><button className="secondary" type="button" onClick={() => openFile(project.id, build.id, file.id, false)}>Download</button></span>)}</div>)}</article>) : <p className="muted">No projects yet.</p>}</div><div><h2>Tasks</h2>{tasks.length ? tasks.map((task) => <article className="record" key={task.id}><strong>{task.title}</strong><span>{task.status}</span></article>) : <p className="muted">No tasks yet.</p>}</div></section>
     </main>
   );
 }
