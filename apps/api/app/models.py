@@ -237,6 +237,35 @@ class Skill(Base):
     storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
 
+class SkillAssignment(Base):
+    __tablename__ = "skill_assignments"
+    __table_args__ = (
+        UniqueConstraint("organisation_id", "skill_id", "agent_key", "workspace_id", name="uq_skill_assignments_scope"),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    skill_id: Mapped[UUID] = mapped_column(ForeignKey("skills.id", ondelete="CASCADE"), index=True)
+    agent_key: Mapped[str] = mapped_column(String(120))
+    agent_version: Mapped[int] = mapped_column(Integer, default=1)
+    workspace_id: Mapped[UUID | None] = mapped_column(ForeignKey("workspaces.id"), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), default="active", index=True)
+    assigned_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+
+
+class SkillTestRun(Base):
+    __tablename__ = "skill_test_runs"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    skill_id: Mapped[UUID] = mapped_column(ForeignKey("skills.id", ondelete="CASCADE"), index=True)
+    executed_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(32), default="passed", index=True)
+    test_count: Mapped[int] = mapped_column(Integer, default=1)
+    passed_count: Mapped[int] = mapped_column(Integer, default=1)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    results: Mapped[list[object]] = mapped_column(JSONB, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ExecutionRun(TimestampMixin, Base):
     __tablename__ = "execution_runs"
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
