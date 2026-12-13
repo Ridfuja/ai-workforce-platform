@@ -15,7 +15,7 @@ async def test_required_tables_and_indexes_exist() -> None:
     engine = create_async_engine(DATABASE_URL)
     async with engine.connect() as connection:
         version = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-        assert version == "0008_auth_session_security"
+        assert version == "0012_skills"
 
         tables = await connection.run_sync(lambda sync: set(inspect(sync).get_table_names()))
         assert {
@@ -30,6 +30,7 @@ async def test_required_tables_and_indexes_exist() -> None:
             "tasks",
             "auth_sessions",
             "audit_events",
+            "skills",
         } <= tables
 
         indexes = await connection.run_sync(
@@ -74,8 +75,8 @@ async def test_seed_data_and_role_permission_relationships_exist() -> None:
         assignment_count = (await connection.execute(text("SELECT count(*) FROM role_permissions"))).scalar_one()
         assert role_count == 5
         assert workspace_count == 6
-        assert permission_count == 10
-        assert assignment_count == 41
+        assert permission_count == 11
+        assert assignment_count == 44
 
         workspace_keys = {
             row[0]
@@ -105,6 +106,7 @@ async def test_seed_data_and_role_permission_relationships_exist() -> None:
             "tasks.update",
             "tasks.delete",
             "memberships.manage",
+            "skills.manage",
         }
 
         role_assignment_counts = {
@@ -120,9 +122,9 @@ async def test_seed_data_and_role_permission_relationships_exist() -> None:
             ).all()
         }
         assert role_assignment_counts == {
-            "platform_administrator": 10,
-            "organisation_owner": 10,
-            "organisation_administrator": 9,
+            "platform_administrator": 11,
+            "organisation_owner": 11,
+            "organisation_administrator": 10,
             "manager": 7,
             "standard_user": 5,
         }

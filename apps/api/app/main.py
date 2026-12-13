@@ -17,6 +17,9 @@ from app.schemas import (
     TaskCreate, TaskRead, UserCreate, UserRead, WorkspaceRead,
 )
 from app.security import create_access_token, hash_password, hash_refresh_token, new_refresh_token, verify_password
+from app.ai.routes import router as plan_router
+from app.ai.approval_routes import router as approval_router
+from app.skill_routes import router as skill_router
 
 settings = get_settings()
 
@@ -35,6 +38,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
+app.include_router(plan_router)
+app.include_router(approval_router)
+app.include_router(skill_router)
 
 
 def _set_auth_cookies(response: Response, user_id: UUID, family_id: UUID, refresh_token: str, csrf_token: str) -> None:
