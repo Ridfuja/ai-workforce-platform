@@ -29,6 +29,9 @@ class SkillPackageStorage:
         self.ensure_bucket()
         self._client.put_object(self._bucket, key, BytesIO(content), len(content), content_type=content_type)
 
+    def read(self, key: str) -> bytes:
+        return b"".join(self.stream(key))
+
     def stream(self, key: str, chunk_size: int = 64 * 1024) -> Iterator[bytes]:
         """Stream an object without exposing the internal MinIO endpoint."""
         response = self._client.get_object(self._bucket, key)

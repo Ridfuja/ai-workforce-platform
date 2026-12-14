@@ -15,7 +15,7 @@ async def test_required_tables_and_indexes_exist() -> None:
     engine = create_async_engine(DATABASE_URL)
     async with engine.connect() as connection:
         version = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-        assert version == "0015_project_builds"
+        assert version == "0020_build_execution_state"
 
         tables = await connection.run_sync(lambda sync: set(inspect(sync).get_table_names()))
         assert {
@@ -36,12 +36,40 @@ async def test_required_tables_and_indexes_exist() -> None:
             "project_briefs",
             "project_builds",
             "project_files",
+            "project_file_versions",
+            "build_verifications",
+            "project_deployments",
         } <= tables
+
+        build_columns = await connection.run_sync(
+            lambda sync: {item["name"] for item in inspect(sync).get_columns("project_builds")}
+        )
+        assert {
+            "attempt_count",
+            "max_attempts",
+            "progress_percent",
+            "cancel_requested_at",
+            "started_at",
+            "completed_at",
+        } <= build_columns
+        build_checks = await connection.run_sync(
+            lambda sync: {item["name"] for item in inspect(sync).get_check_constraints("project_builds")}
+        )
+        assert {"ck_project_builds_attempts_valid", "ck_project_builds_progress_valid"} <= build_checks
 
         indexes = await connection.run_sync(
             lambda sync: {item["name"] for item in inspect(sync).get_indexes("role_permissions")}
         )
         assert {"ix_role_permissions_role_id", "ix_role_permissions_permission_id"} <= indexes
+
+        version_indexes = await connection.run_sync(
+            lambda sync: {item["name"] for item in inspect(sync).get_indexes("project_file_versions")}
+        )
+        assert {"ix_project_file_versions_organisation_id", "ix_project_file_versions_file_id"} <= version_indexes
+        version_constraints = await connection.run_sync(
+            lambda sync: {item["name"] for item in inspect(sync).get_unique_constraints("project_file_versions")}
+        )
+        assert "uq_project_file_versions_file_version" in version_constraints
 
         named_unique_constraint = (
             await connection.execute(

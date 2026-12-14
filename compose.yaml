@@ -58,7 +58,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${APP_DATABASE_USER:-app_runtime}:${APP_DATABASE_PASSWORD:-local-runtime-password}@postgres:5432/${POSTGRES_DB:-ai_workforce}
       REDIS_URL: redis://redis:6379/0
       APP_ENV: development
-      JWT_SECRET: ${JWT_SECRET:-replace-this-local-secret}
+      JWT_SECRET: ${JWT_SECRET:-replace-with-a-long-random-development-secret}
       WEB_ORIGIN: http://localhost:3000
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
@@ -69,12 +69,26 @@ services:
       MINIO_SECURE: ${MINIO_SECURE:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_MODEL_KEY: ${OPENAI_MODEL_KEY:-gpt-4.1-mini}
       OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-60}
       OPENAI_MAX_RETRIES: ${OPENAI_MAX_RETRIES:-2}
+      AUTH_RATE_LIMIT_ENABLED: ${AUTH_RATE_LIMIT_ENABLED:-false}
+      AUTH_RATE_LIMIT_MAX_ATTEMPTS: ${AUTH_RATE_LIMIT_MAX_ATTEMPTS:-10}
+      AUTH_RATE_LIMIT_WINDOW_SECONDS: ${AUTH_RATE_LIMIT_WINDOW_SECONDS:-300}
+      SANDBOX_EXECUTOR_URL: ${SANDBOX_EXECUTOR_URL:-}
+      SANDBOX_EXECUTOR_TOKEN: ${SANDBOX_EXECUTOR_TOKEN:-}
+      DEPLOYMENT_PROVIDER_URL: ${DEPLOYMENT_PROVIDER_URL:-}
+      DEPLOYMENT_PROVIDER_TOKEN: ${DEPLOYMENT_PROVIDER_TOKEN:-}
+      DEPLOYMENT_PROVIDER_KEY: ${DEPLOYMENT_PROVIDER_KEY:-}
     volumes:
       - ./apps/api:/app
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     depends_on:
       postgres:
         condition: service_healthy
@@ -100,6 +114,7 @@ services:
       MINIO_SECURE: ${MINIO_SECURE:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_MODEL_KEY: ${OPENAI_MODEL_KEY:-gpt-4.1-mini}
       OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-60}
       OPENAI_MAX_RETRIES: ${OPENAI_MAX_RETRIES:-2}
     depends_on:
@@ -108,6 +123,43 @@ services:
       redis:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  verification-worker:
+    build:
+      context: ./apps/api
+    command: python -m app.verification_worker
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${APP_DATABASE_USER:-app_runtime}:${APP_DATABASE_PASSWORD:-local-runtime-password}@postgres:5432/${POSTGRES_DB:-ai_workforce}
+      REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
+      SANDBOX_EXECUTOR_URL: ${SANDBOX_EXECUTOR_URL:-}
+      SANDBOX_EXECUTOR_TOKEN: ${SANDBOX_EXECUTOR_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  deployment-worker:
+    build:
+      context: ./apps/api
+    command: python -m app.deployment_worker
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${APP_DATABASE_USER:-app_runtime}:${APP_DATABASE_PASSWORD:-local-runtime-password}@postgres:5432/${POSTGRES_DB:-ai_workforce}
+      REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
+      DEPLOYMENT_PROVIDER_URL: ${DEPLOYMENT_PROVIDER_URL:-}
+      DEPLOYMENT_PROVIDER_TOKEN: ${DEPLOYMENT_PROVIDER_TOKEN:-}
+      DEPLOYMENT_PROVIDER_KEY: ${DEPLOYMENT_PROVIDER_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -125,6 +177,11 @@ services:
       - web-next-dev:/app/.next-dev
     ports:
       - "3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     depends_on:
       api:
         condition: service_started

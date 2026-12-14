@@ -13,7 +13,7 @@ class ExecutionPolicyError(ValueError):
 
 
 class TaskDispatcher(Protocol):
-    async def enqueue(self, run_id: UUID) -> None:
+    async def enqueue(self, run_id: UUID, organisation_id: UUID) -> None:
         """Durably enqueue an execution run for a worker."""
 
 
@@ -28,7 +28,10 @@ async def create_execution_run(
         raise ExecutionPolicyError("Plan is not available in the requested organisation")
 
     steps = list(
-        await session.scalars(select(PlanStep).where(PlanStep.plan_id == plan.id).order_by(PlanStep.sequence))
+        await session.scalars(select(PlanStep).where(
+            PlanStep.plan_id == plan.id,
+            PlanStep.organisation_id == organisation_id,
+        ).order_by(PlanStep.sequence))
     )
     for step in steps:
         if not step.tool_key:
@@ -78,7 +81,7 @@ async def create_execution_run(
     )
     await session.commit()
     try:
-        await dispatcher.enqueue(run.id)
+        await dispatcher.enqueue(run.id, organisation_id)
     except Exception as error:
         run.status = "failed"
         run.completed_at = datetime.now(timezone.utc)

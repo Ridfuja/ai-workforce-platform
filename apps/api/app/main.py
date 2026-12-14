@@ -1,12 +1,15 @@
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from secrets import token_urlsafe
 from uuid import UUID, uuid4
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, status
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from redis.asyncio import Redis
+from minio import Minio
 
 from app.core.config import get_settings
 from app.db import engine, get_session
@@ -17,6 +20,8 @@ from app.schemas import (
     TaskCreate, TaskRead, UserCreate, UserRead, WorkspaceRead,
 )
 from app.security import create_access_token, hash_password, hash_refresh_token, new_refresh_token, verify_password
+from app.rate_limit import enforce_auth_rate_limit
+from app.worker_health import live_worker_names
 from app.ai.routes import router as plan_router
 from app.ai.gateway import ModelGateway
 from app.ai.openai_provider import OpenAIProvider
@@ -37,7 +42,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.state.model_gateway = ModelGateway({
     "openai": OpenAIProvider(
-        settings.openai_api_key,
+        settings.openai_api_key.get_secret_value(),
         settings.openai_base_url,
         settings.openai_timeout_seconds,
         settings.openai_max_retries,
@@ -50,6 +55,23 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID", "")
+    if not request_id or len(request_id) > 128 or any(ord(char) < 0x20 or ord(char) > 0x7E for char in request_id):
+        request_id = str(uuid4())
+    request.state.request_id = request_id
+    response = await call_next(request)
+    response.headers.setdefault("X-Request-ID", request_id)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if settings.app_env.lower() == "production":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
 app.include_router(plan_router)
 app.include_router(approval_router)
 app.include_router(skill_router)
@@ -84,8 +106,46 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/ready")
+async def ready(session: AsyncSession = Depends(get_session)) -> dict[str, str]:
+    try:
+        await session.execute(text("SELECT 1"))
+        redis = Redis.from_url(settings.redis_url, decode_responses=True)
+        try:
+            await redis.ping()
+        finally:
+            await redis.aclose()
+        storage = Minio(
+            settings.minio_endpoint,
+            access_key=settings.minio_access_key,
+            secret_key=settings.minio_secret_key,
+            secure=settings.minio_secure,
+        )
+        await asyncio.to_thread(storage.list_buckets)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail="Dependencies are not ready") from error
+    return {"status": "ready"}
+
+
+@app.get("/ready/workers")
+async def worker_readiness() -> dict[str, object]:
+    redis = Redis.from_url(settings.redis_url, decode_responses=True)
+    try:
+        names = await live_worker_names(redis)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail="Worker liveness is unavailable") from error
+    finally:
+        await redis.aclose()
+    required = {"build", "verification", "deployment"}
+    missing = sorted(required - names)
+    if missing:
+        raise HTTPException(status_code=503, detail={"status": "not_ready", "missing_workers": missing})
+    return {"status": "ready", "workers": sorted(required)}
+
+
 @app.post("/api/v1/auth/register", response_model=UserRead, status_code=201)
-async def register(payload: UserCreate, session: AsyncSession = Depends(get_session)) -> User:
+async def register(payload: UserCreate, request: Request, session: AsyncSession = Depends(get_session)) -> User:
+    await enforce_auth_rate_limit(request, payload.email)
     existing = await session.scalar(select(User).where(User.email == payload.email.lower()))
     if existing:
         raise HTTPException(status_code=409, detail="Email already registered")
@@ -101,7 +161,8 @@ async def register(payload: UserCreate, session: AsyncSession = Depends(get_sess
 
 
 @app.post("/api/v1/auth/login", response_model=UserRead)
-async def login(payload: LoginRequest, response: Response, session: AsyncSession = Depends(get_session)) -> User:
+async def login(payload: LoginRequest, request: Request, response: Response, session: AsyncSession = Depends(get_session)) -> User:
+    await enforce_auth_rate_limit(request, payload.email)
     user = await session.scalar(select(User).where(User.email == payload.email.lower()))
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -153,10 +214,12 @@ async def logout(
 @app.post("/api/v1/auth/refresh", response_model=UserRead)
 async def refresh(
     response: Response,
+    request: Request,
     refresh_token: str | None = Cookie(default=None),
     session: AsyncSession = Depends(get_session),
     _: None = Depends(require_csrf),
 ) -> User:
+    await enforce_auth_rate_limit(request, "refresh")
     if not refresh_token:
         raise HTTPException(status_code=401, detail="Refresh session required")
     auth_session = await session.scalar(

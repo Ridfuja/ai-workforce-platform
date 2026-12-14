@@ -10,10 +10,17 @@ deliverables remain available for review.
 
 ## Current status
 
-This repository is at **Phase 0 - Architecture and Repository Foundation**.
-It contains the product and technical baseline only. The first operational
-workspace will be Website and App Creation, but its execution workflow is
-planned for a later milestone.
+The repository contains the Phase 1–4 platform foundation and the first
+Website and App Creation workflow. It includes PostgreSQL migrations and RLS,
+tenant-scoped authentication and RBAC, project briefs and builds, Redis-backed
+workers, MinIO artifacts, sandbox and deployment adapter boundaries, a Next.js
+dashboard, and CI validation gates.
+
+The local Compose stack is runnable and its provider-neutral execution paths
+fail closed when external providers are not configured. Production execution
+still requires real model credentials, a dedicated sandbox executor, a
+deployment provider, secret management, HTTPS, monitoring, and backup/release
+configuration; those inputs are intentionally not stored in this repository.
 
 ## Architectural position
 
@@ -67,9 +74,11 @@ intentional, documented artifact.
 
 ## Local development
 
-Phase 1 now includes the initial Docker Compose environment, FastAPI/Next.js
-scaffolding, database models, Alembic migrations, authentication endpoints,
-organization-scoped project/task endpoints, and the workspace registry.
+The platform includes the Docker Compose environment, FastAPI/Next.js
+applications, database models and Alembic migrations, authentication and
+authorization endpoints, organization-scoped project/task/build endpoints,
+the workspace and skill registries, artifact storage, durable workers, and
+verification/deployment adapter seams.
 
 Copy `.env.example` to `.env`, then start the development environment with:
 

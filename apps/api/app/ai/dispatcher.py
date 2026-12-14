@@ -15,8 +15,8 @@ class RedisTaskDispatcher(TaskDispatcher):
         self._redis = Redis.from_url(redis_url, decode_responses=True)
         self._queue_name = queue_name
 
-    async def enqueue(self, run_id: UUID) -> None:
-        await self._redis.rpush(self._queue_name, str(run_id))
+    async def enqueue(self, run_id: UUID, organisation_id: UUID) -> None:
+        await self._redis.rpush(self._queue_name, f"{organisation_id}:{run_id}")
 
     async def close(self) -> None:
         await self._redis.aclose()

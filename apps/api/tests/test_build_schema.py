@@ -12,5 +12,11 @@ def test_queued_build_contract_exposes_safe_status() -> None:
         provider_key=None,
         model_key=None,
         error_message=None,
+        attempt_count=0,
+        max_attempts=3,
+        progress_percent=0,
+        cancel_requested_at=None,
+        started_at=None,
+        completed_at=None,
     )
     assert build.status == "queued"

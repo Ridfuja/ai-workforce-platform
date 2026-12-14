@@ -68,7 +68,10 @@ class PlanGenerationService:
             raise PlanGenerationError("Task is not available in the requested organisation")
 
         latest_revision = await session.scalar(
-            select(func.coalesce(func.max(Plan.revision), 0)).where(Plan.task_id == task.id)
+            select(func.coalesce(func.max(Plan.revision), 0)).where(
+                Plan.task_id == task.id,
+                Plan.organisation_id == request.organisation_id,
+            )
         )
         plan = Plan(
             organisation_id=request.organisation_id,
