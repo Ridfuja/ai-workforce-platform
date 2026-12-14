@@ -57,7 +57,10 @@ async def create_brief(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     latest_revision = await session.scalar(
-        select(func.max(ProjectBrief.revision)).where(ProjectBrief.project_id == project_id)
+        select(func.max(ProjectBrief.revision)).where(
+            ProjectBrief.project_id == project_id,
+            ProjectBrief.organisation_id == organisation_id,
+        )
     )
     brief = ProjectBrief(
         organisation_id=organisation_id,

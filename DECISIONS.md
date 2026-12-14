@@ -90,3 +90,19 @@ future addition.
 
 **Consequences:** Faster proof of product value and less premature commercial
 coupling; future commercial requirements must be designed before Phase 8.
+
+## ADR-0008 - External execution and deployment boundaries
+
+**Status:** Accepted
+
+**Decision:** Project verification and deployment jobs are persisted in
+PostgreSQL, dispatched through Redis with organization context, and audited at
+each state transition. Untrusted project commands must execute through a
+separately provisioned sandbox adapter; deployment jobs must execute through an
+explicit provider adapter. API and ordinary worker containers must never run
+generated project code directly.
+
+**Consequences:** Local development can validate queueing and failure handling
+without pretending that a deployment occurred. Production requires a pinned
+sandbox image, an execution adapter, deployment-provider credentials, and
+provider-specific rollback behavior before jobs may report success.

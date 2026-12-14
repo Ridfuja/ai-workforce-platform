@@ -12,6 +12,7 @@ node_modules/
 .next-dev/
 out/
 coverage/
+*.tsbuildinfo
 
 # Environment and secrets
 .env

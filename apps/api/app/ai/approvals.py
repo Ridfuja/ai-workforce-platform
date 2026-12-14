@@ -29,6 +29,7 @@ async def request_approval(
         .where(
             PlanStep.id == plan_step_id,
             Plan.task_id == task_id,
+            Plan.organisation_id == organisation_id,
             PlanStep.organisation_id == organisation_id,
         )
     )

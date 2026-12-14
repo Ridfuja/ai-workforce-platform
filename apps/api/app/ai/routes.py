@@ -64,10 +64,13 @@ def get_model_gateway(request: Request) -> ModelGateway:
 router = APIRouter(prefix="/api/v1", tags=["plans"])
 
 
-async def _read_plan(plan: Plan, session: AsyncSession) -> PlanRead:
+async def _read_plan(plan: Plan, organisation_id: UUID, session: AsyncSession) -> PlanRead:
     steps = list(
         await session.scalars(
-            select(PlanStep).where(PlanStep.plan_id == plan.id).order_by(PlanStep.sequence)
+            select(PlanStep).where(
+                PlanStep.plan_id == plan.id,
+                PlanStep.organisation_id == organisation_id,
+            ).order_by(PlanStep.sequence)
         )
     )
     return PlanRead.model_validate({**plan.__dict__, "steps": steps})
@@ -105,7 +108,7 @@ async def generate_plan(
         raise HTTPException(status_code=422, detail=str(error)) from error
     except ModelProviderError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
-    return await _read_plan(plan, session)
+    return await _read_plan(plan, organisation_id, session)
 
 
 @router.get("/tasks/{task_id}/plans", response_model=list[PlanRead])
@@ -123,4 +126,4 @@ async def list_plans(
             .order_by(Plan.revision.desc())
         )
     )
-    return [await _read_plan(plan, session) for plan in plans]
+    return [await _read_plan(plan, organisation_id, session) for plan in plans]

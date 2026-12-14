@@ -1,5 +1,21 @@
 # Development Roadmap
 
+## Current implementation status
+
+- **Phases 0–1:** implemented and locally validated against PostgreSQL,
+  including migrations, RLS, tenant context, authentication, RBAC, and core
+  project/task flows.
+- **Phase 2:** provider-neutral AI gateway, structured generation, approvals,
+  tool policy, and durable worker foundations are implemented. Live model and
+  tool execution still requires configured providers.
+- **Phase 3:** skill authoring, import, validation, testing, publication,
+  assignment, and storage foundations are implemented.
+- **Phase 4:** website/app brief intake, generated project files, artifact
+  browsing/editing, build queues, verification, and deployment adapter
+  foundations are implemented. Production sandbox and deployment execution
+  remain external-input gates.
+- **Phases 5–8:** not implemented; they remain future roadmap work.
+
 ## Phase 0 - complete with this foundation
 
 Establish requirements, architecture, schema, security model, registries,

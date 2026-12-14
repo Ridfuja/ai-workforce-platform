@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Brief, Build, BuildWithFiles, Dashboard, Project, Task, Workspace } from "../../lib/api";
 
@@ -29,6 +29,17 @@ async function mutation<T>(path: string, body?: unknown): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json() as Promise<T>;
 }
 
+async function patchMutation<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": decodeURIComponent(csrfToken()) },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error((await response.json().catch(() => null))?.detail ?? "Request failed");
+  return response.json() as Promise<T>;
+}
+
 export default function DashboardClient({ organisationId, dashboard, workspaces, projects: initialProjects, tasks: initialTasks }: Props) {
   const router = useRouter();
   const [projects, setProjects] = useState(initialProjects);
@@ -47,12 +58,30 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
   const [briefDesign, setBriefDesign] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadingBuilds, setLoadingBuilds] = useState(true);
+  const [editing, setEditing] = useState<{ projectId: string; buildId: string; fileId: string; path: string; content: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const refreshBuilds = async () => {
+      try {
+        await Promise.all(projects.map((project) => loadBuilds(project.id)));
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Unable to load project builds");
+      } finally {
+        if (active) setLoadingBuilds(false);
+      }
+    };
+    void refreshBuilds();
+    const timer = window.setInterval(() => { void refreshBuilds(); }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [projects, organisationId]);
 
   async function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); setBusy(true);
     try {
       const project = await mutation<Project>(`/api/v1/projects?organisation_id=${organisationId}`, { name: projectName, description: projectDescription, workspace_id: workspaceId });
-      setProjects((current) => [...current, project]); setTaskProjectId(taskProjectId || project.id); setBriefProjectId(briefProjectId || project.id); setProjectName(""); setProjectDescription("");
+      setProjects((current) => [...current, project]); setTaskProjectId(project.id); setBriefProjectId(project.id); setProjectName(""); setProjectDescription("");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to create project"); }
     finally { setBusy(false); }
   }
@@ -80,22 +109,57 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
     finally { setBusy(false); }
   }
 
-  async function generateStarter(projectId: string) {
-    setError(""); setBusy(true);
-    try {
-      const build = await mutation<Build>(`/api/v1/projects/${projectId}/builds?organisation_id=${organisationId}`);
-      await mutation<Build>(`/api/v1/projects/${projectId}/builds/${build.id}/scaffold?organisation_id=${organisationId}`);
-      await loadBuilds(projectId);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to generate starter"); }
-    finally { setBusy(false); }
-  }
-
   async function regenerateBuild(projectId: string, buildId: string) {
     setError(""); setBusy(true);
     try {
       await mutation<Build>(`/api/v1/projects/${projectId}/builds/${buildId}/regenerate?organisation_id=${organisationId}`);
       await loadBuilds(projectId);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to regenerate build"); }
+    finally { setBusy(false); }
+  }
+
+  async function cancelBuild(projectId: string, buildId: string) {
+    setError(""); setBusy(true);
+    try {
+      await mutation<Build>(`/api/v1/projects/${projectId}/builds/${buildId}/cancel?organisation_id=${organisationId}`);
+      await loadBuilds(projectId);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to cancel build"); }
+    finally { setBusy(false); }
+  }
+
+  async function verifyBuild(projectId: string, buildId: string) {
+    setError(""); setBusy(true);
+    try {
+      await mutation(`/api/v1/projects/${projectId}/builds/${buildId}/verify?organisation_id=${organisationId}`);
+      await loadBuilds(projectId);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to verify build"); }
+    finally { setBusy(false); }
+  }
+
+  async function queueDeployment(projectId: string, environment: "preview" | "production") {
+    setError(""); setBusy(true);
+    try {
+      await mutation(`/api/v1/projects/${projectId}/deployments?organisation_id=${organisationId}`, { environment });
+      await loadBuilds(projectId);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to queue deployment"); }
+    finally { setBusy(false); }
+  }
+
+  async function approveDeployment(projectId: string, deploymentId: string) {
+    setError(""); setBusy(true);
+    try {
+      await mutation(`/api/v1/projects/${projectId}/deployments/${deploymentId}/approve?organisation_id=${organisationId}`);
+      await loadBuilds(projectId);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to approve deployment"); }
+    finally { setBusy(false); }
+  }
+
+  async function rollbackDeployment(projectId: string, deploymentId: string) {
+    setError(""); setBusy(true);
+    try {
+      await mutation(`/api/v1/projects/${projectId}/deployments/${deploymentId}/rollback?organisation_id=${organisationId}`);
+      await loadBuilds(projectId);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to queue rollback"); }
     finally { setBusy(false); }
   }
 
@@ -108,6 +172,30 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
 
   function openFile(projectId: string, buildId: string, fileId: string, preview: boolean) {
     window.open(`${apiBaseUrl}/api/v1/projects/${projectId}/builds/${buildId}/files/${fileId}/download?organisation_id=${organisationId}&preview=${preview}`, "_blank", "noopener,noreferrer");
+  }
+
+  async function editFile(projectId: string, buildId: string, fileId: string, path: string) {
+    setError("");
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/v1/projects/${projectId}/builds/${buildId}/files/${fileId}/download?organisation_id=${organisationId}&preview=true`, { credentials: "include" });
+      if (!response.ok) throw new Error("Unable to load file");
+      setEditing({ projectId, buildId, fileId, path, content: await response.text() });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to load file"); }
+  }
+
+  async function saveFile() {
+    if (!editing) return;
+    setError(""); setBusy(true);
+    try {
+      await patchMutation(`/api/v1/projects/${editing.projectId}/builds/${editing.buildId}/files/${editing.fileId}?organisation_id=${organisationId}`, { content: editing.content });
+      await loadBuilds(editing.projectId);
+      setEditing(null);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save file"); }
+    finally { setBusy(false); }
+  }
+
+  function packageBuild(projectId: string, buildId: string) {
+    window.open(`${apiBaseUrl}/api/v1/projects/${projectId}/builds/${buildId}/package?organisation_id=${organisationId}`, "_blank", "noopener,noreferrer");
   }
 
   async function createTask(event: FormEvent<HTMLFormElement>) {
@@ -145,7 +233,9 @@ export default function DashboardClient({ organisationId, dashboard, workspaces,
         <form className="panel-form" onSubmit={createTask}><h2>Create a task</h2><label>Title<input required value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} /></label><label>Project<select required value={taskProjectId} onChange={(event) => setTaskProjectId(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><button disabled={busy || !taskProjectId} type="submit">Create task</button></form>
         <form className="panel-form" onSubmit={submitBrief}><h2>Start a website or app brief</h2><label>Project<select required value={briefProjectId} onChange={(event) => setBriefProjectId(event.target.value)}>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label>Outcome goal<textarea required minLength={10} value={briefGoal} onChange={(event) => setBriefGoal(event.target.value)} placeholder="What should this product help people accomplish?" /></label><label>App type<input required value={briefType} onChange={(event) => setBriefType(event.target.value)} /></label><label>Target users<input value={briefUsers} onChange={(event) => setBriefUsers(event.target.value)} /></label><label>Requested features<textarea value={briefFeatures} onChange={(event) => setBriefFeatures(event.target.value)} placeholder="One feature per line" /></label><label>Design preferences<textarea value={briefDesign} onChange={(event) => setBriefDesign(event.target.value)} /></label><button disabled={busy || !briefProjectId} type="submit">Submit brief</button></form>
       </section>
-      <section className="record-grid"><div><h2>Projects</h2>{projects.length ? projects.map((project) => <article className="record" key={project.id}><strong>{project.name}</strong><span>{project.status}</span><p>{project.description || "No description"}</p><button disabled={busy} type="button" onClick={() => queueBuild(project.id)}>Queue build</button><button disabled={busy} type="button" onClick={() => generateStarter(project.id)}>Generate starter</button>{builds[project.id]?.map((build) => <div key={build.id}><small>Build {build.revision}: {build.status}</small>{(build.status === "ready" || build.status === "failed" || build.status === "cancelled") && <button className="secondary" disabled={busy} type="button" onClick={() => regenerateBuild(project.id, build.id)}>Regenerate</button>}<div>{build.events.map((event) => <small key={event.id}>{event.event_type} · {new Date(event.created_at).toLocaleString()}</small>)}</div>{build.files.map((file) => <span key={file.id}><button className="secondary" type="button" onClick={() => openFile(project.id, build.id, file.id, true)}>Preview {file.path}</button><button className="secondary" type="button" onClick={() => openFile(project.id, build.id, file.id, false)}>Download</button></span>)}</div>)}</article>) : <p className="muted">No projects yet.</p>}</div><div><h2>Tasks</h2>{tasks.length ? tasks.map((task) => <article className="record" key={task.id}><strong>{task.title}</strong><span>{task.status}</span></article>) : <p className="muted">No tasks yet.</p>}</div></section>
+      {editing && <section className="panel-form file-editor"><h2>Edit {editing.path}</h2><p className="muted">Saving creates a new immutable file version and updates the build manifest.</p><textarea aria-label={`Edit ${editing.path}`} rows={18} value={editing.content} onChange={(event) => setEditing({ ...editing, content: event.target.value })} /><div className="actions"><button disabled={busy} type="button" onClick={saveFile}>Save new version</button><button className="secondary" disabled={busy} type="button" onClick={() => setEditing(null)}>Cancel</button></div></section>}
+      {loadingBuilds && <p role="status" className="muted">Loading build activity…</p>}
+      <section className="record-grid"><div><h2>Projects</h2>{projects.length ? projects.map((project) => <article className="record" key={project.id}><strong>{project.name}</strong><span>{project.status}</span><p>{project.description || "No description"}</p><button disabled={busy} type="button" onClick={() => queueBuild(project.id)}>Start build</button>{builds[project.id]?.map((build) => <div key={build.id}><small>Build {build.revision}: {build.status} · {build.progress_percent}% · attempt {build.attempt_count}/{build.max_attempts}</small>{(build.status === "queued" || build.status === "generating") && <button className="secondary" disabled={busy} type="button" onClick={() => cancelBuild(project.id, build.id)}>Cancel</button>}{(build.status === "ready" || build.status === "failed" || build.status === "cancelled") && <button className="secondary" disabled={busy} type="button" onClick={() => regenerateBuild(project.id, build.id)}>Regenerate</button>}{build.status === "ready" && <><button className="secondary" disabled={busy} type="button" onClick={() => packageBuild(project.id, build.id)}>Download ZIP</button><button className="secondary" disabled={busy} type="button" onClick={() => verifyBuild(project.id, build.id)}>Verify build</button><button className="secondary" disabled={busy} type="button" onClick={() => queueDeployment(project.id, "preview")}>Queue preview</button><button className="secondary" disabled={busy} type="button" onClick={() => queueDeployment(project.id, "production")}>Request production</button></> }<div>{build.verifications.map((verification) => <small key={verification.id}>Verification: {verification.status}{verification.error_category ? ` (${verification.error_category})` : ""}{verification.completed_at ? ` · ${new Date(verification.completed_at).toLocaleString()}` : ""}</small>)}</div><div>{build.deployments.map((deployment) => <small key={deployment.id}>Deployment {deployment.environment}: {deployment.status}{deployment.error_category ? ` (${deployment.error_category})` : ""}{deployment.status === "queued" && deployment.environment === "production" && <button className="secondary" disabled={busy} type="button" onClick={() => approveDeployment(project.id, deployment.id)}>Approve</button>}{deployment.status === "active" && <button className="secondary" disabled={busy} type="button" onClick={() => rollbackDeployment(project.id, deployment.id)}>Rollback</button>}</small>)}</div><div>{build.events.map((event) => <small key={event.id}>{event.event_type} · {new Date(event.created_at).toLocaleString()}</small>)}</div><div className="file-list"><strong>Files</strong>{build.files.map((file) => <div key={file.id}><span>{file.path}</span><button className="secondary" type="button" onClick={() => openFile(project.id, build.id, file.id, true)}>Preview</button><button className="secondary" type="button" onClick={() => editFile(project.id, build.id, file.id, file.path)}>Edit</button><button className="secondary" type="button" onClick={() => openFile(project.id, build.id, file.id, false)}>Download</button></div>)}</div></div>)}</article>) : <p className="muted">No projects yet.</p>}</div><div><h2>Tasks</h2>{tasks.length ? tasks.map((task) => <article className="record" key={task.id}><strong>{task.title}</strong><span>{task.status}</span></article>) : <p className="muted">No tasks yet.</p>}</div></section>
     </main>
   );
 }

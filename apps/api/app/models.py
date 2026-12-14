@@ -146,6 +146,60 @@ class ProjectBuild(TimestampMixin, Base):
     provider_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     model_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    progress_percent: Mapped[int] = mapped_column(Integer, default=0)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BuildVerification(TimestampMixin, Base):
+    __tablename__ = "build_verifications"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'passed', 'failed', 'cancelled')",
+            name="ck_build_verifications_status",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    build_id: Mapped[UUID] = mapped_column(ForeignKey("project_builds.id", ondelete="CASCADE"), index=True)
+    command: Mapped[list[object]] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output: Mapped[str] = mapped_column(Text, default="")
+    error_category: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+
+
+class ProjectDeployment(TimestampMixin, Base):
+    __tablename__ = "project_deployments"
+    __table_args__ = (
+        CheckConstraint(
+            "environment IN ('preview', 'staging', 'production')",
+            name="ck_project_deployments_environment",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'deploying', 'active', 'rolling_back', 'failed', 'rolled_back', 'cancelled')",
+            name="ck_project_deployments_status",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    build_id: Mapped[UUID] = mapped_column(ForeignKey("project_builds.id", ondelete="CASCADE"), index=True)
+    environment: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    provider_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    error_category: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    requested_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    approved_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    deployed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rolled_back_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ProjectFile(Base):
@@ -159,6 +213,23 @@ class ProjectFile(Base):
     content_type: Mapped[str] = mapped_column(String(160), default="application/octet-stream")
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     sha256: Mapped[str] = mapped_column(String(64))
+
+
+class ProjectFileVersion(Base):
+    __tablename__ = "project_file_versions"
+    __table_args__ = (
+        UniqueConstraint("file_id", "version", name="uq_project_file_versions_file_version"),
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    organisation_id: Mapped[UUID] = mapped_column(ForeignKey("organisations.id", ondelete="CASCADE"), index=True)
+    file_id: Mapped[UUID] = mapped_column(ForeignKey("project_files.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    storage_key: Mapped[str] = mapped_column(String(512))
+    content_type: Mapped[str] = mapped_column(String(160), default="text/plain; charset=utf-8")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Plan(TimestampMixin, Base):
